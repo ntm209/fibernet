@@ -1,9 +1,33 @@
-const API_BASE = import.meta.env.VITE_API_BASE || "";
+import { localEngine } from "./engine.js";
 
-async function request(path, options = {}) {
+const API_BASE = import.meta.env.VITE_API_BASE || "";
+const FORCE_STATIC =
+  import.meta.env.VITE_STATIC === "true" ||
+  (typeof window !== "undefined" && window.location.hostname.endsWith("github.io"));
+
+let backendAvailable = FORCE_STATIC ? false : null;
+
+async function checkBackend() {
+  if (backendAvailable !== null) return backendAvailable;
+  try {
+    const res = await fetch(`${API_BASE}/api/health`, { method: "GET" });
+    const ct = res.headers.get("content-type") || "";
+    backendAvailable = res.ok && ct.includes("application/json");
+  } catch {
+    backendAvailable = false;
+  }
+  return backendAvailable;
+}
+
+async function callApi(path, body, fallbackFn) {
+  const useBackend = await checkBackend();
+  if (!useBackend) {
+    return fallbackFn(body);
+  }
   const res = await fetch(`${API_BASE}${path}`, {
     headers: { "Content-Type": "application/json" },
-    ...options,
+    method: body ? "POST" : "GET",
+    ...(body ? { body: JSON.stringify(body) } : {}),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -13,17 +37,18 @@ async function request(path, options = {}) {
 }
 
 export const api = {
-  getDefaultData: () => request("/api/default-data"),
+  getDefaultData: () =>
+    callApi("/api/default-data", null, () => localEngine.getDefaultData()),
   buildGraph: (payload) =>
-    request("/api/graph", { method: "POST", body: JSON.stringify(payload) }),
+    callApi("/api/graph", payload, (p) => localEngine.buildGraph(p)),
   computeMst: (payload) =>
-    request("/api/mst", { method: "POST", body: JSON.stringify(payload) }),
+    callApi("/api/mst", payload, (p) => localEngine.computeMst(p)),
   computeTwoEdge: (payload) =>
-    request("/api/two-edge", { method: "POST", body: JSON.stringify(payload) }),
+    callApi("/api/two-edge", payload, (p) => localEngine.computeTwoEdge(p)),
   simulateFailure: (payload) =>
-    request("/api/failure", { method: "POST", body: JSON.stringify(payload) }),
+    callApi("/api/failure", payload, (p) => localEngine.simulateFailure(p)),
   computeBalance: (payload) =>
-    request("/api/balance", { method: "POST", body: JSON.stringify(payload) }),
+    callApi("/api/balance", payload, (p) => localEngine.computeBalance(p)),
   comparePlans: (payload) =>
-    request("/api/compare", { method: "POST", body: JSON.stringify(payload) }),
+    callApi("/api/compare", payload, (p) => localEngine.comparePlans(p)),
 };
