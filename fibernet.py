@@ -131,7 +131,7 @@ def prim(n, edges, start=0, trace=False):
         tree.append((w, u, v))
         total += w
         if trace:
-            steps.append({"edge": [u, v], "w": w})
+            steps.append({"edge": [u, v], "w": w, "accepted": True})
         for w2, x in adj[v]:
             if not seen[x]:
                 heapq.heappush(heap, (w2, v, x))
@@ -165,7 +165,7 @@ def prim_dense(n, edges, start=0, trace=False):
             tree.append(edge)
             total += best
             if trace:
-                steps.append({"edge": [parent[u], u], "w": best})
+                steps.append({"edge": [parent[u], u], "w": best, "accepted": True})
         row = mat[u]
         for v in range(n):
             if not seen[v] and row[v] < dist[v]:
@@ -221,6 +221,125 @@ def damage_profile(n, edges):
     _, br = analyze(n, edges)
     d = {idx: s for idx, s in br}
     return [d.get(i, 0) for i in range(len(edges))]
+
+
+DEFAULT_MOUNTAIN_PROVINCES = {
+    "Hà Giang",
+    "Cao Bằng",
+    "Bắc Kạn",
+    "Tuyên Quang",
+    "Lào Cai",
+    "Yên Bái",
+    "Thái Nguyên",
+    "Lạng Sơn",
+    "Điện Biên",
+    "Lai Châu",
+    "Sơn La",
+    "Hòa Bình",
+    "Kon Tum",
+    "Gia Lai",
+    "Đắk Lắk",
+    "Đắk Nông",
+    "Lâm Đồng",
+}
+
+
+def validate_graph_input(pts, forbidden=(), cost=None):
+    """Kiểm tra tính hợp lệ của dữ liệu đồ thị (F1)."""
+    n = len(pts)
+    if n < 3:
+        raise ValueError("Cần ít nhất 3 tỉnh/điểm để xây dựng mạng.")
+    for i, item in enumerate(pts):
+        if len(item) != 3:
+            raise ValueError(f"Điểm thứ {i} không đúng định dạng (name, lat, lon).")
+        name, lat, lon = item
+        if not str(name).strip():
+            raise ValueError(f"Điểm thứ {i} chưa có tên.")
+        if not (-90.0 <= float(lat) <= 90.0 and -180.0 <= float(lon) <= 180.0):
+            raise ValueError(f"Tọa độ điểm '{name}' ngoài phạm vi hợp lệ.")
+    for pair in forbidden:
+        u, v = pair
+        if not (0 <= u < n and 0 <= v < n and u != v):
+            raise ValueError(f"Cạnh cấm ({u}, {v}) không hợp lệ.")
+    if cost is not None:
+        if len(cost) != n or any(len(row) != n for row in cost):
+            raise ValueError("Ma trận chi phí phải là ma trận vuông kích thước n × n.")
+        for i in range(n):
+            for j in range(n):
+                val = float(cost[i][j])
+                if val < 0:
+                    raise ValueError("Ma trận chi phí không được chứa giá trị âm.")
+                if i != j and abs(val - float(cost[j][i])) > 1e-6:
+                    raise ValueError("Ma trận chi phí phải đối xứng.")
+
+
+def disconnected_nodes(n, edges, cut_idx):
+    """F4: trả về (main_component, disconnected) khi cắt cạnh ở chỉ số cut_idx."""
+    if not (0 <= cut_idx < len(edges)):
+        raise ValueError(f"Chỉ số cạnh {cut_idx} không hợp lệ.")
+    adj = [[] for _ in range(n)]
+    for idx, (_, u, v) in enumerate(edges):
+        if idx == cut_idx:
+            continue
+        adj[u].append(v)
+        adj[v].append(u)
+
+    visited = [False] * n
+    components = []
+    for s in range(n):
+        if visited[s]:
+            continue
+        comp = []
+        q = deque([s])
+        visited[s] = True
+        while q:
+            u = q.popleft()
+            comp.append(u)
+            for v in adj[u]:
+                if not visited[v]:
+                    visited[v] = True
+                    q.append(v)
+        comp.sort()
+        components.append(comp)
+
+    components.sort(key=lambda c: (-len(c), c[0]))
+    main_comp = components[0] if components else []
+    disconnected = sorted(v for comp in components[1:] for v in comp)
+    return main_comp, disconnected
+
+
+def balance_curve(n, tree, all_edges, max_r, mode="f5"):
+    """F5/F5b: trả về đường cong đánh đổi cho r = 0..max_r cùng danh sách cạnh thêm."""
+    mst_w = sum(e[0] for e in tree)
+    if mode == "f5b":
+        _, hist = balance_cost_aware(n, tree, all_edges, max_r)
+    else:
+        _, hist = balance(n, tree, all_edges, max_r)
+
+    H = list(tree)
+    curve = []
+    for r in range(len(hist) + 1):
+        if r > 0:
+            H.append(hist[r - 1])
+        total = sum(e[0] for e in H)
+        _, br = analyze(n, H)
+        prof = damage_profile(n, H)
+        added = hist[r - 1] if r > 0 else None
+        curve.append(
+            {
+                "r": r,
+                "num_edges": len(H),
+                "total_km": total,
+                "ratio": (total / mst_w) if mst_w > 0 else 1.0,
+                "ratio_pct": ((total / mst_w - 1.0) * 100.0) if mst_w > 0 else 0.0,
+                "bridges": len(br),
+                "d_max": max(prof) if prof else 0,
+                "sum_d": sum(prof),
+                "d_avg": (sum(prof) / len(H)) if H else 0.0,
+                "added_edge": list(added) if added is not None else None,
+            }
+        )
+    return hist, curve
 
 
 def lower_bound(n, tree, all_edges):
